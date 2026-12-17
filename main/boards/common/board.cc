@@ -5,6 +5,7 @@
 #include "display/oled_display.h"
 #include "assets/lang_config.h"
 
+#include <stdexcept>
 #include <esp_log.h>
 #include <esp_ota_ops.h>
 #include <esp_chip_info.h>
@@ -107,10 +108,14 @@ std::string Board::GetSystemInfoJson() {
             }
         }
     */
+    const auto mac = SystemInfo::GetMacAddress();
+    if (mac.empty()) {
+        throw std::runtime_error("STA MAC unavailable");
+    }
     std::string json = R"({"version":2,"language":")" + std::string(Lang::CODE) + R"(",)";
     json += R"("flash_size":)" + std::to_string(SystemInfo::GetFlashSize()) + R"(,)";
     json += R"("minimum_free_heap_size":")" + std::to_string(SystemInfo::GetMinimumFreeHeapSize()) + R"(",)";
-    json += R"("mac_address":")" + SystemInfo::GetMacAddress() + R"(",)";
+    json += R"("mac_address":")" + mac + R"(",)";
     json += R"("uuid":")" + uuid_ + R"(",)";
     json += R"("chip_model_name":")" + SystemInfo::GetChipModelName() + R"(",)";
 

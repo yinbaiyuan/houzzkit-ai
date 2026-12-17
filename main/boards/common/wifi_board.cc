@@ -10,9 +10,6 @@
 #include <freertos/task.h>
 #include <esp_network.h>
 #include <esp_log.h>
-#if CONFIG_IDF_TARGET_ESP32P4
-#include "esp_wifi_remote.h"
-#endif
 
 #include <font_awesome.h>
 #include <wifi_station.h>
@@ -21,7 +18,6 @@
 #include "afsk_demod.h"
 
 #include "ble_manager.h"
-#include <esp_mac.h>
 
 static const char *TAG = "WifiBoard";
 
@@ -293,11 +289,9 @@ std::string WifiBoard::GetDeviceStatusJson() {
 std::string WifiBoard::getDeviceName() 
 {
     uint8_t mac[6];
-#if CONFIG_IDF_TARGET_ESP32P4
-    esp_wifi_get_mac(WIFI_IF_STA, mac);
-#else
-    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_STA));
-#endif
+    if (!WifiStation::ReadStaMac(mac)) {
+        return deviceNamePrefix_;
+    }
     char name[32];
     snprintf(name, sizeof(name), "%s-%02X%02X", deviceNamePrefix_.c_str(), mac[4], mac[5]);
     return std::string(name);
