@@ -440,7 +440,10 @@ bool BLEManager::r_postDeviceName(const std::string &deviceId, const std::string
     std::map<std::string, std::string> params;
     params["speak_name"] = deviceName;
     params["speak_id"] = deviceId;
-    std::string mac = SystemInfo::GetMacAddress();
+    const auto mac = SystemInfo::GetMacAddress();
+    if (mac.empty()) {
+        return false;
+    }
     std::string salt = generateRandomString(16);
     std::string auth = hashAuthorization(haApi, params, mac, salt);
     std::map<std::string, std::string> headers;
@@ -496,10 +499,15 @@ void BLEManager::registerProto()
 
     _protoCallbackMap[CMD_GET_DEVICE_INFO] = [this](const uint8_t *payload, uint16_t length)
     {
+        const auto mac = SystemInfo::GetMacAddress();
+        if (mac.empty()) {
+            _protoParse.protoBegin(CMD_GET_DEVICE_INFO).pushUint8(1).protoSend();
+            return true;
+        }
         std::string ipAddress = WifiStation::GetInstance().GetIpAddress();
         _protoParse.protoBegin(CMD_GET_DEVICE_INFO)
             .pushUint8(0)
-            .pushString8(SystemInfo::GetMacAddress())
+            .pushString8(mac)
             .pushString8(BOARD_NAME)
             .pushString8(esp_app_get_description()->version)
             .pushUint8(ESPHomeDevice::GetInstance().outputVolume())
@@ -533,6 +541,12 @@ void BLEManager::registerProto()
             return true;
         }
 
+        const auto mac = SystemInfo::GetMacAddress();
+        const auto ble_mac = SystemInfo::getBleMacAddress();
+        if (mac.empty() || ble_mac.empty()) {
+            _protoParse.protoBegin(CMD_CONNECT_WIFI).pushUint8(1).protoSend();
+            return true;
+        }
         this->stopPushAccessPoints();
         auto &wifi_station = WifiConfigurationAp::GetInstance();
         std::string ssid_str = _protoParse.popString8();
@@ -544,8 +558,8 @@ void BLEManager::registerProto()
             auto app_desc = esp_app_get_description();
             _protoParse.protoBegin(CMD_CONNECT_WIFI)
                 .pushUint8(0)
-                .pushString8(SystemInfo::getBleMacAddress())
-                .pushString8(SystemInfo::GetMacAddress())
+                .pushString8(ble_mac)
+                .pushString8(mac)
                 .pushString8(BOARD_NAME)
                 .pushString8(app_desc->version)
                 .protoSend();

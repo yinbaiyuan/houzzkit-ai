@@ -52,6 +52,13 @@ APIConnection::APIConnection(std::unique_ptr<socket::Socket> sock, APIServer *pa
 uint32_t APIConnection::get_batch_delay_ms_() const { return this->parent_->get_batch_delay(); }
 
 void APIConnection::start() {
+  // Both the Noise handshake and device info need a valid station identity.
+  uint8_t mac[6];
+  if (!get_mac_address_raw(mac)) {
+    on_fatal_error();
+    return;
+  }
+
   this->last_traffic_ = App.get_loop_component_start_time();
 
   // Set next_ping_retry_ to prevent immediate ping

@@ -21,6 +21,7 @@ struct WifiApRecord {
 class WifiStation {
 public:
     static WifiStation& GetInstance();
+    static bool ReadStaMac(uint8_t *mac);
     void AddAuth(const std::string &&ssid, const std::string &&password);
     void Start();
     void Stop();
@@ -53,11 +54,15 @@ private:
     int8_t max_tx_power_;
     uint8_t remember_bssid_;
     int reconnect_count_ = 0;
+    static constexpr uint32_t kInitialScanDelayMs = 5000;
+    bool has_obtained_ip_ = false;
+    uint32_t scan_delay_ms_ = kInitialScanDelayMs;
     std::function<void(const std::string& ssid)> on_connect_;
     std::function<void(const std::string& ssid)> on_connected_;
     std::function<void()> on_scan_begin_;
     std::vector<WifiApRecord> connect_queue_;
 
+    void ScheduleNextScan();
     void HandleScanResult();
     void StartConnect();
     static void WifiEventHandler(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data);

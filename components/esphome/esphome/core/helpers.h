@@ -643,27 +643,14 @@ class HighFrequencyLoopRequester {
   static uint8_t num_requests;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 };
 
-/// Get the device MAC address as raw bytes, written into the provided byte array (6 bytes).
-void get_mac_address_raw(uint8_t *mac);  // NOLINT(readability-non-const-parameter)
+/// Writes six MAC bytes on success. Do not use the buffer if this returns false.
+bool get_mac_address_raw(uint8_t *mac);  // NOLINT(readability-non-const-parameter)
 
 /// Get the device MAC address as a string, in lowercase hex notation.
 std::string get_mac_address();
 
 /// Get the device MAC address as a string, in colon-separated uppercase hex notation.
 std::string get_mac_address_pretty();
-
-#ifdef USE_ESP32
-/// Set the MAC address to use from the provided byte array (6 bytes).
-void set_mac_address(uint8_t *mac);
-#endif
-
-/// Check if a custom MAC address is set (ESP32 & variants)
-/// @return True if a custom MAC address is set (ESP32 & variants), else false
-bool has_custom_mac_address();
-
-/// Check if the MAC address is not all zeros or all ones
-/// @return True if MAC is valid, else false
-bool mac_address_is_valid(const uint8_t *mac);
 
 /// Delay for the given amount of microseconds, possibly yielding to other processes during the wait.
 void delay_microseconds_safe(uint32_t us);

@@ -62,7 +62,7 @@ set(ESPHOME_INCLUDE_DIRS
 idf_component_register(
     SRCS ${ESPHOME_SOURCES}
     INCLUDE_DIRS ${ESPHOME_INCLUDE_DIRS}
-    PRIV_REQUIRES lwip esp_wifi noise-c wpa_supplicant nvs_flash efuse esp_driver_gpio esp_ringbuf esp_driver_uart esp_driver_usb_serial_jtag 78__esp-wifi-connect 
+    PRIV_REQUIRES lwip esp_wifi noise-c wpa_supplicant nvs_flash efuse esp_driver_gpio esp_ringbuf esp_driver_uart esp_driver_usb_serial_jtag esp-wifi-connect
 )
 
 # 编译选项

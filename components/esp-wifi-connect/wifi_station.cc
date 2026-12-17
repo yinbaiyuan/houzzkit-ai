@@ -1,11 +1,14 @@
 #include "wifi_station.h"
 #include <cstring>
 #include <algorithm>
+#include <mutex>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/event_groups.h>
 #include <esp_log.h>
+#include <esp_random.h>
 #include <esp_wifi.h>
+#include <esp_mac.h>
 #include <nvs.h>
 #include "nvs_flash.h"
 #include <esp_netif.h>
@@ -19,6 +22,40 @@
 WifiStation& WifiStation::GetInstance() {
     static WifiStation instance;
     return instance;
+}
+
+bool WifiStation::ReadStaMac(uint8_t *mac) {
+    static std::mutex mutex;
+    static uint8_t cached_mac[6] = {};
+    static bool cached = false;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (cached) {
+        memcpy(mac, cached_mac, sizeof(cached_mac));
+        return true;
+    }
+
+    auto err = esp_wifi_get_mac(WIFI_IF_STA, mac);
+    const bool from_driver = err == ESP_OK;
+#if !CONFIG_IDF_TARGET_ESP32P4
+    // Before WiFi initialization, use the SDK's STA address for provisioning.
+    if (err == ESP_ERR_WIFI_NOT_INIT) {
+        err = esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    }
+#endif
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to read STA MAC: %s", esp_err_to_name(err));
+        return false;
+    }
+    if ((mac[0] & 1) || std::all_of(mac, mac + 6, [](uint8_t b) { return b == 0; })) {
+        ESP_LOGE(TAG, "Invalid STA MAC");
+        return false;
+    }
+    // The pre-init SDK address may differ from the live interface address.
+    if (from_driver) {
+        memcpy(cached_mac, mac, sizeof(cached_mac));
+        cached = true;
+    }
+    return true;
 }
 
 WifiStation::WifiStation() {
@@ -52,14 +89,6 @@ void WifiStation::AddAuth(const std::string &&ssid, const std::string &&password
 }
 
 void WifiStation::Stop() {
-    if (timer_handle_ != nullptr) {
-        esp_timer_stop(timer_handle_);
-        esp_timer_delete(timer_handle_);
-        timer_handle_ = nullptr;
-    }
-
-    esp_wifi_scan_stop();
-    
     // 取消注册事件处理程序
     if (instance_any_id_ != nullptr) {
         ESP_ERROR_CHECK(esp_event_handler_instance_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, instance_any_id_));
@@ -69,6 +98,14 @@ void WifiStation::Stop() {
         ESP_ERROR_CHECK(esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, instance_got_ip_));
         instance_got_ip_ = nullptr;
     }
+
+    if (timer_handle_ != nullptr) {
+        esp_timer_stop(timer_handle_);
+        esp_timer_delete(timer_handle_);
+        timer_handle_ = nullptr;
+    }
+
+    esp_wifi_scan_stop();
 
     // Reset the WiFi stack
     ESP_ERROR_CHECK(esp_wifi_stop());
@@ -116,11 +153,6 @@ void WifiStation::Start() {
     cfg.nvs_enable = false;
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(esp_wifi_start());
-
-    if (max_tx_power_ != 0) {
-        ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(max_tx_power_));
-    }
 
     // Setup the timer to scan WiFi
     esp_timer_create_args_t timer_args = {
@@ -133,11 +165,35 @@ void WifiStation::Start() {
         .skip_unhandled_events = true
     };
     ESP_ERROR_CHECK(esp_timer_create(&timer_args, &timer_handle_));
+
+    has_obtained_ip_ = false;
+    scan_delay_ms_ = kInitialScanDelayMs;
+    ESP_ERROR_CHECK(esp_wifi_start());
+    if (max_tx_power_ != 0) {
+        ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(max_tx_power_));
+    }
 }
 
 bool WifiStation::WaitForConnected(int timeout_ms) {
     auto bits = xEventGroupWaitBits(event_group_, WIFI_EVENT_CONNECTED, pdFALSE, pdFALSE, timeout_ms / portTICK_PERIOD_MS);
     return (bits & WIFI_EVENT_CONNECTED) != 0;
+}
+
+void WifiStation::ScheduleNextScan() {
+    constexpr uint32_t kMaxScanDelayMs = 60000;
+    constexpr uint32_t kMaxJitterMs = 3000;
+    // Keep the whole delay within 5 s during the 60 s startup window.
+    const auto base_ms = has_obtained_ip_ ? scan_delay_ms_ : kInitialScanDelayMs - kMaxJitterMs;
+    const auto delay_ms = base_ms + esp_random() % (kMaxJitterMs + 1);
+    const auto err = esp_timer_start_once(timer_handle_, delay_ms * 1000ULL);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to schedule WiFi scan: %s", esp_err_to_name(err));
+        return;
+    }
+    ESP_LOGI(TAG, "Next WiFi scan in %lu ms", static_cast<unsigned long>(delay_ms));
+    if (has_obtained_ip_) {
+        scan_delay_ms_ = std::min(scan_delay_ms_ * 2, kMaxScanDelayMs);
+    }
 }
 
 void WifiStation::HandleScanResult() {
@@ -176,8 +232,7 @@ void WifiStation::HandleScanResult() {
     free(ap_records);
 
     if (connect_queue_.empty()) {
-        ESP_LOGI(TAG, "Wait for next scan");
-        esp_timer_start_once(timer_handle_, 10 * 1000);
+        ScheduleNextScan();
         return;
     }
 
@@ -255,8 +310,7 @@ void WifiStation::WifiEventHandler(void* arg, esp_event_base_t event_base, int32
             return;
         }
         
-        ESP_LOGI(TAG, "No more AP to connect, wait for next scan");
-        esp_timer_start_once(this_->timer_handle_, 10 * 1000);
+        this_->ScheduleNextScan();
     } else if (event_id == WIFI_EVENT_STA_CONNECTED) {
     }
 }
@@ -270,6 +324,11 @@ void WifiStation::IpEventHandler(void* arg, esp_event_base_t event_base, int32_t
     this_->ip_address_ = ip_address;
     ESP_LOGI(TAG, "Got IP: %s", this_->ip_address_.c_str());
     
+    this_->has_obtained_ip_ = true;
+    this_->scan_delay_ms_ = kInitialScanDelayMs;
+    if (esp_timer_is_active(this_->timer_handle_)) {
+        esp_timer_stop(this_->timer_handle_);
+    }
     xEventGroupSetBits(this_->event_group_, WIFI_EVENT_CONNECTED);
     if (this_->on_connected_) {
         this_->on_connected_(this_->ssid_);

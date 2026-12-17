@@ -8,9 +8,7 @@
 #include <esp_partition.h>
 #include <esp_app_desc.h>
 #include <esp_ota_ops.h>
-#if CONFIG_IDF_TARGET_ESP32P4
-#include "esp_wifi_remote.h"
-#endif
+#include "wifi_station.h"
 
 #define TAG "SystemInfo"
 
@@ -33,11 +31,9 @@ size_t SystemInfo::GetFreeHeapSize() {
 
 std::string SystemInfo::GetMacAddress() {
     uint8_t mac[6];
-#if CONFIG_IDF_TARGET_ESP32P4
-    esp_wifi_get_mac(WIFI_IF_STA, mac);
-#else
-    esp_read_mac(mac, ESP_MAC_WIFI_STA);
-#endif
+    if (!WifiStation::ReadStaMac(mac)) {
+        return {};
+    }
     char mac_str[18];
     snprintf(mac_str, sizeof(mac_str), "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     return std::string(mac_str);
@@ -157,14 +153,15 @@ void SystemInfo::PrintHeapStats() {
 
 std::string SystemInfo::getBleMacAddress()
 {
-    uint8_t mac[6];
 #if CONFIG_IDF_TARGET_ESP32P4
-    // ESP32-P4 使用远端 Wi-Fi/BT 方案，这里回退到 STA MAC，避免继续假定本地 BT 接口存在。
-    esp_wifi_get_mac(WIFI_IF_STA, mac);
+    return GetMacAddress();
 #else
-    esp_read_mac(mac, ESP_MAC_BT);
-#endif
+    uint8_t mac[6];
+    if (esp_read_mac(mac, ESP_MAC_BT) != ESP_OK) {
+        return {};
+    }
     char mac_str[18];
     snprintf(mac_str, sizeof(mac_str), "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     return std::string(mac_str);
+#endif
 }
